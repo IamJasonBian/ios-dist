@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Code is one install status. Every banner, attempt response and events.jsonl line uses
 // Code.Name; this table is the only place codes are defined.
@@ -61,11 +64,19 @@ var Codes = []Code{
 	},
 }
 
-// codeText maps Code.Name → Text for the page.
-func codeText() map[string]string {
-	m := make(map[string]string, len(Codes))
+// codeView maps Code.Name → its banner text and tone for the page. Only installed is a
+// success: downloaded means the bytes were sent, not that iOS installed them.
+func codeView() map[string]map[string]string {
+	m := make(map[string]map[string]string, len(Codes))
 	for _, c := range Codes {
-		m[c.Name] = c.Text
+		tone := "run"
+		switch {
+		case c.Name == "installed":
+			tone = "ok"
+		case strings.HasPrefix(c.Name, "failed."):
+			tone = "bad"
+		}
+		m[c.Name] = map[string]string{"text": c.Text, "tone": tone}
 	}
 	return m
 }
