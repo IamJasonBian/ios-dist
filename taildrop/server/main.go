@@ -72,6 +72,12 @@ func (a *Attempt) Final() bool {
 	return a.State == "installed" || a.State == "failed" || (a.State == "downloaded" && !a.Ack)
 }
 
+// Settled reports whether the page can stop polling: the attempt is final, and a failed one
+// is past the window in which a late download or launch still moves it on.
+func (a *Attempt) Settled(now time.Time) bool {
+	return a.Final() && (a.State != "failed" || now.Sub(a.Last) > recoverWait)
+}
+
 type server struct {
 	root, base string
 	now        func() time.Time
@@ -265,7 +271,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.attempts[parts[2]]
 		var body []byte
 		if ok {
-			body, _ = json.Marshal(map[string]any{"code": a.Code(), "final": a.Final()})
+			body, _ = json.Marshal(map[string]any{"code": a.Code(), "final": a.Settled(s.now())})
 		}
 		s.mu.Unlock()
 		if !ok {
@@ -477,8 +483,8 @@ details{margin:0 0 4px 68px}summary{color:var(--mut);font-size:13px;padding:6px 
 const CODES={{.Codes}},BASE={{.Base}},st=document.getElementById('st');
 let cur=null;
 function show(code){
-  st.className=code==='installed'||code==='downloaded'?'ok':code.startsWith('failed')?'bad':'run';
-  st.textContent=CODES[code].replace('{n}',cur.name)+' ['+code+']';
+  st.className=CODES[code].tone;
+  st.textContent=CODES[code].text.replace('{n}',cur.name)+' ['+code+']';
 }
 document.querySelectorAll('a[data-slug]').forEach(a=>a.addEventListener('click',()=>{
   const id=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -542,7 +548,7 @@ func latestPerApp(apps []Meta) []appRow {
 
 func (s *server) page(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	data := map[string]any{"Apps": latestPerApp(s.apps()), "Codes": codeText(), "Base": s.base, "Deploys": s.deploys(10)}
+	data := map[string]any{"Apps": latestPerApp(s.apps()), "Codes": codeView(), "Base": s.base, "Deploys": s.deploys(10)}
 	if err := pageTmpl.Execute(w, data); err != nil {
 		log.Print(err)
 	}
