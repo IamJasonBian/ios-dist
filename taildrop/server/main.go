@@ -30,6 +30,7 @@ const (
 	downloadIdle = 45 * time.Second // installing, no manifest/ipa bytes for this long → failed.download
 	launchWait   = 3 * time.Minute  // downloaded (ACK app), no ACK for this long → failed.launch
 	keepAttempts = 24 * time.Hour   // forget attempts older than this
+	recoverWait  = 10 * time.Minute // a failed attempt can still recover for this long after its last activity
 )
 
 var (

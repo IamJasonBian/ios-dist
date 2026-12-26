@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +338,57 @@ func TestLatestPerAppCollapsesByBundle(t *testing.T) {
 	})
 	if len(rows) != 2 || rows[0].Slug != "chordcoach-adhoc" || rows[0].Older[0].Slug != "chordcoach" || rows[1].Older[0].Slug != "postings" {
 		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// attemptView is what the page reads from /api/attempt/<id>.
+func (f *fixture) attemptView(t *testing.T, id string) (code string, final bool) {
+	t.Helper()
+	var v struct {
+		Code  string
+		Final bool
+	}
+	if err := json.Unmarshal(f.get("/api/attempt/"+id).Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v.Code, v.Final
+}
+
+func TestPageKeepsPollingFailedAttemptUntilRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.get("/demo/manifest.plist?a=wait01")
+	f.clk = f.clk.Add(downloadIdle + time.Second) // user sat on the iOS install prompt
+	f.s.sweep()
+	if code, final := f.attemptView(t, "wait01"); code != "failed.download" || final {
+		t.Fatalf("after the idle deadline: got %q final=%v, want failed.download final=false", code, final)
+	}
+	f.get("/demo/app.ipa?a=wait01")
+	f.clk = f.clk.Add(launchWait + time.Second) // installed, opened late
+	f.s.sweep()
+	if code, final := f.attemptView(t, "wait01"); code != "failed.launch" || final {
+		t.Fatalf("after the launch deadline: got %q final=%v, want failed.launch final=false", code, final)
+	}
+	f.get("/api/ack?bundle=x.demo&build=B2&vid=P1")
+	if code, final := f.attemptView(t, "wait01"); code != "installed" || !final {
+		t.Fatalf("after the late launch: got %q final=%v, want installed final=true", code, final)
+	}
+}
+
+func TestFailedAttemptIsFinalAfterRecoveryWindow(t *testing.T) {
+	f := newFixture(t)
+	f.get("/demo/manifest.plist?a=gone01")
+	f.clk = f.clk.Add(downloadIdle + recoverWait + time.Second)
+	f.s.sweep()
+	if code, final := f.attemptView(t, "gone01"); code != "failed.download" || !final {
+		t.Fatalf("got %q final=%v, want failed.download final=true", code, final)
+	}
+}
+
+func TestOnlyInstalledShowsAsSuccess(t *testing.T) {
+	body := newFixture(t).get("/").Body.String()
+	for code, tone := range map[string]string{"installing": "run", "downloaded": "run", "installed": "ok", "failed.launch": "bad"} {
+		if !regexp.MustCompile(`"` + regexp.QuoteMeta(code) + `":\{"text":"[^"]*","tone":"` + tone + `"`).MatchString(body) {
+			t.Errorf("page does not give %s the tone %q", code, tone)
+		}
 	}
 }
